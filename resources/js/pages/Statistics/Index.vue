@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Head, router } from '@inertiajs/vue3';
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import HeroSearchInput from '@/components/statistics/HeroSearchInput.vue';
 import MetricGrid from '@/components/statistics/MetricGrid.vue';
 import { formatStatLabel } from '@/lib/formatStatLabel';
@@ -31,6 +31,9 @@ type RoleStats = {
 
 type HeroStats = {
     hero: string;
+    heroId: string;
+    portrait: string | null;
+    portraitUrl: string;
     metrics: MetricMap;
 };
 
@@ -60,6 +63,8 @@ function hasAvailableMetrics(metrics: MetricMap): boolean {
 const isSyncing = ref(props.syncing);
 const heroSearch = ref('');
 const heroSpecificSearch = ref('');
+const loadedHeroPortraits = ref<Record<string, string>>({});
+const requestedHeroPortraits = new Set<string>();
 const availableHeroStats = computed(() =>
     props.heroStats.filter((hero) => hasAvailableMetrics(hero.metrics)),
 );
@@ -93,6 +98,68 @@ const filteredHeroStats = computed(() => {
         matchesHero(hero.hero, heroSearch.value),
     );
 });
+
+async function loadMissingHeroPortraits(): Promise<void> {
+    if (!heroSearch.value.trim()) {
+        return;
+    }
+
+    while (heroSearch.value.trim()) {
+        const hero = filteredHeroStats.value.find(
+            (candidate) =>
+                !candidate.portrait
+                && !loadedHeroPortraits.value[candidate.heroId]
+                && !requestedHeroPortraits.has(candidate.heroId),
+        );
+
+        if (!hero) {
+            return;
+        }
+
+        requestedHeroPortraits.add(hero.heroId);
+
+        try {
+            const response = await fetch(hero.portraitUrl, {
+                headers: { Accept: 'application/json' },
+            });
+
+            if (!response.ok) {
+                continue;
+            }
+
+            const result: unknown = await response.json();
+
+            if (
+                typeof result === 'object'
+                && result !== null
+                && 'portrait' in result
+                && typeof result.portrait === 'string'
+                && result.portrait !== ''
+            ) {
+                loadedHeroPortraits.value[hero.heroId] = result.portrait;
+            }
+        } catch {
+            // A missing portrait should not prevent the rest of the stats page from rendering.
+        }
+    }
+}
+
+let portraitLoader: Promise<void> | null = null;
+
+watch([heroSearch, filteredHeroStats], () => {
+    if (portraitLoader) {
+        return;
+    }
+
+    portraitLoader = loadMissingHeroPortraits().finally(() => {
+        portraitLoader = null;
+    });
+});
+
+function heroPortrait(hero: HeroStats): string | null {
+    return loadedHeroPortraits.value[hero.heroId] ?? hero.portrait;
+}
+
 const formattedHeroSpecificStats = computed(() =>
     availableHeroSpecificStats.value.map((stat, index) => ({
         ...stat,
@@ -350,10 +417,19 @@ function rankColor(tier: string | null): string {
                         >
                             <article
                                 v-for="hero in filteredHeroStats"
-                                :key="hero.hero"
+                                :key="hero.heroId"
                                 class="data-card"
                             >
-                                <h3>{{ hero.hero }}</h3>
+                                <h3 class="flex items-center gap-3">
+                                    <img
+                                        v-if="heroPortrait(hero)"
+                                        :src="heroPortrait(hero) ?? undefined"
+                                        :alt="hero.hero"
+                                        loading="lazy"
+                                        class="h-16 w-16 shrink-0 rounded-full object-cover"
+                                    />
+                                    <span>{{ hero.hero }}</span>
+                                </h3>
                                 <MetricGrid :metrics="hero.metrics" />
                             </article>
                         </div>
