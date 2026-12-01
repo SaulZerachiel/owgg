@@ -46,6 +46,7 @@ type HeroSpecificStat = {
 const props = defineProps<{
     playerId: string;
     syncing: boolean;
+    syncError: string | null;
     syncUrl: string;
     statsSyncedAt: string | null;
     profile: PlayerProfile | null;
@@ -62,12 +63,8 @@ function hasAvailableMetrics(metrics: MetricMap): boolean {
 
 const isSyncing = ref(props.syncing);
 const heroSearch = ref('');
-const heroSpecificSearch = ref('');
 const loadedHeroPortraits = ref<Record<string, string>>({});
 const requestedHeroPortraits = new Set<string>();
-const availableHeroStats = computed(() =>
-    props.heroStats.filter((hero) => hasAvailableMetrics(hero.metrics)),
-);
 const availableRoleStats = computed(() =>
     props.rolesStats.filter((role) => hasAvailableMetrics(role.metrics)),
 );
@@ -79,25 +76,37 @@ const availableAllHeroesStats = computed(() =>
 const availableHeroSpecificStats = computed(() =>
     props.heroSpecificStats.filter((stat) => isAvailableStatValue(stat.value)),
 );
-const heroNames = computed(() =>
-    [...new Set(availableHeroStats.value.map((hero) => hero.hero))].sort(
-        (a, b) => a.localeCompare(b),
-    ),
-);
-const heroSpecificHeroNames = computed(() =>
-    [
-        ...new Set(availableHeroSpecificStats.value.map((stat) => stat.hero)),
-    ].sort((a, b) => a.localeCompare(b)),
-);
 function matchesHero(hero: string, query: string): boolean {
     return hero.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
 }
 
-const filteredHeroStats = computed(() => {
-    return availableHeroStats.value.filter((hero) =>
-        matchesHero(hero.hero, heroSearch.value),
-    );
-});
+const formattedHeroSpecificStats = computed(() =>
+    availableHeroSpecificStats.value.map((stat, index) => ({
+        ...stat,
+        ...formatStatLabel(stat.key),
+        rowKey: `${stat.hero}-${stat.key}-${index}`,
+    })),
+);
+const heroNames = computed(() =>
+    [
+        ...new Set([
+            ...props.heroStats.map((hero) => hero.hero),
+            ...availableHeroSpecificStats.value.map((stat) => stat.hero),
+        ]),
+    ].sort((a, b) => a.localeCompare(b)),
+);
+const filteredHeroStats = computed(() =>
+    heroNames.value
+        .filter((hero) => matchesHero(hero, heroSearch.value))
+        .map((heroName) => ({
+            heroName,
+            stats:
+                props.heroStats.find((hero) => hero.hero === heroName) ?? null,
+            specificStats: formattedHeroSpecificStats.value.filter(
+                (stat) => stat.hero === heroName,
+            ),
+        })),
+);
 
 async function loadMissingHeroPortraits(): Promise<void> {
     if (!heroSearch.value.trim()) {
@@ -107,19 +116,20 @@ async function loadMissingHeroPortraits(): Promise<void> {
     while (heroSearch.value.trim()) {
         const hero = filteredHeroStats.value.find(
             (candidate) =>
-                !candidate.portrait
-                && !loadedHeroPortraits.value[candidate.heroId]
-                && !requestedHeroPortraits.has(candidate.heroId),
+                candidate.stats &&
+                !candidate.stats.portrait &&
+                !loadedHeroPortraits.value[candidate.stats.heroId] &&
+                !requestedHeroPortraits.has(candidate.stats.heroId),
         );
 
-        if (!hero) {
+        if (!hero?.stats) {
             return;
         }
 
-        requestedHeroPortraits.add(hero.heroId);
+        requestedHeroPortraits.add(hero.stats.heroId);
 
         try {
-            const response = await fetch(hero.portraitUrl, {
+            const response = await fetch(hero.stats.portraitUrl, {
                 headers: { Accept: 'application/json' },
             });
 
@@ -130,13 +140,13 @@ async function loadMissingHeroPortraits(): Promise<void> {
             const result: unknown = await response.json();
 
             if (
-                typeof result === 'object'
-                && result !== null
-                && 'portrait' in result
-                && typeof result.portrait === 'string'
-                && result.portrait !== ''
+                typeof result === 'object' &&
+                result !== null &&
+                'portrait' in result &&
+                typeof result.portrait === 'string' &&
+                result.portrait !== ''
             ) {
-                loadedHeroPortraits.value[hero.heroId] = result.portrait;
+                loadedHeroPortraits.value[hero.stats.heroId] = result.portrait;
             }
         } catch {
             // A missing portrait should not prevent the rest of the stats page from rendering.
@@ -160,18 +170,44 @@ function heroPortrait(hero: HeroStats): string | null {
     return loadedHeroPortraits.value[hero.heroId] ?? hero.portrait;
 }
 
-const formattedHeroSpecificStats = computed(() =>
-    availableHeroSpecificStats.value.map((stat, index) => ({
-        ...stat,
-        ...formatStatLabel(stat.key),
-        rowKey: `${stat.hero}-${stat.key}-${index}`,
-    })),
-);
-const filteredHeroSpecificStats = computed(() => {
-    return formattedHeroSpecificStats.value.filter((stat) =>
-        matchesHero(stat.hero, heroSpecificSearch.value),
-    );
-});
+function formatHeroSpecificValue(key: string, value: string | null): string {
+    if (value === null || !isAvailableStatValue(value)) {
+        return '—';
+    }
+
+    const normalizedKey = key.toLowerCase();
+    const numericValue = Number(value);
+
+    if (Number.isFinite(numericValue)) {
+        if (normalizedKey === 'time_played' || normalizedKey.includes('time')) {
+            const totalSeconds = Math.max(0, Math.round(numericValue));
+            const hours = Math.floor(totalSeconds / 3600);
+            const minutes = Math.floor((totalSeconds % 3600) / 60);
+            const seconds = totalSeconds % 60;
+
+            return (
+                [
+                    hours > 0 ? `${hours}h` : null,
+                    minutes > 0 ? `${minutes}m` : null,
+                    hours === 0 && seconds > 0 ? `${seconds}s` : null,
+                ]
+                    .filter(Boolean)
+                    .join(' ') || '0s'
+            );
+        }
+
+        const formatted = new Intl.NumberFormat(undefined, {
+            maximumFractionDigits: 2,
+        }).format(numericValue);
+
+        return /accuracy|percentage|percent|rate$|winrate$/.test(normalizedKey)
+            ? `${formatted}%`
+            : formatted;
+    }
+
+    return value;
+}
+
 const rankColors: Record<string, string> = {
     bronze: 'var(--rank-bronze)',
     silver: 'var(--rank-silver)',
@@ -196,6 +232,7 @@ function startPolling(): void {
         router.reload({
             only: [
                 'syncing',
+                'syncError',
                 'statsSyncedAt',
                 'profile',
                 'ranks',
@@ -303,6 +340,14 @@ function rankColor(tier: string | null): string {
                 </div>
             </header>
 
+            <p
+                v-if="syncError"
+                class="rounded-md border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-200"
+                role="alert"
+            >
+                {{ syncError }}
+            </p>
+
             <section
                 v-if="isSyncing && !profile"
                 class="empty-state"
@@ -397,11 +442,11 @@ function rankColor(tier: string | null): string {
 
                 <section class="statistics-section">
                     <div class="section-heading">
-                        <p class="eyebrow">PC COMPETITIVE // CAREER TOTAL</p>
-                        <h2>All Heroes</h2>
+                        <p class="eyebrow">PC COMPETITIVE // HERO BREAKDOWN</p>
+                        <h2>Hero Statistics</h2>
                         <p class="section-description">
-                            Search for one or more heroes, or leave the search
-                            empty to view your combined career statistics.
+                            Search for a hero to view general and hero-specific
+                            statistics together.
                         </p>
                     </div>
                     <div class="hero-statistics">
@@ -417,22 +462,106 @@ function rankColor(tier: string | null): string {
                         >
                             <article
                                 v-for="hero in filteredHeroStats"
-                                :key="hero.heroId"
+                                :key="hero.heroName"
                                 class="data-card"
                             >
                                 <h3 class="flex items-center gap-3">
                                     <img
-                                        v-if="heroPortrait(hero)"
-                                        :src="heroPortrait(hero) ?? undefined"
-                                        :alt="hero.hero"
+                                        v-if="
+                                            hero.stats &&
+                                            heroPortrait(hero.stats)
+                                        "
+                                        :src="
+                                            heroPortrait(hero.stats) ??
+                                            undefined
+                                        "
+                                        :alt="hero.heroName"
                                         loading="lazy"
                                         class="h-16 w-16 shrink-0 rounded-full object-cover"
                                     />
-                                    <span>{{ hero.hero }}</span>
+                                    <span>{{ hero.heroName }}</span>
                                 </h3>
-                                <MetricGrid :metrics="hero.metrics" />
+                                <div class="mt-4">
+                                    <h4
+                                        class="mb-3 text-sm font-bold tracking-wider uppercase"
+                                    >
+                                        General stats
+                                    </h4>
+                                    <MetricGrid
+                                        v-if="
+                                            hero.stats &&
+                                            hasAvailableMetrics(
+                                                hero.stats.metrics,
+                                            )
+                                        "
+                                        :metrics="hero.stats.metrics"
+                                    />
+                                    <p v-else class="empty-copy">
+                                        No general statistics are available for
+                                        {{ hero.heroName }}.
+                                    </p>
+                                </div>
+                                <div class="mt-5">
+                                    <h4
+                                        class="mb-3 text-sm font-bold tracking-wider uppercase"
+                                    >
+                                        Hero-specific stats
+                                    </h4>
+                                    <div
+                                        v-if="hero.specificStats.length"
+                                        class="table-wrap"
+                                    >
+                                        <table>
+                                            <thead>
+                                                <tr>
+                                                    <th>Statistic</th>
+                                                    <th>Value</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                <tr
+                                                    v-for="stat in hero.specificStats"
+                                                    :key="stat.rowKey"
+                                                >
+                                                    <td>
+                                                        <span class="stat-name">
+                                                            {{ stat.label }}
+                                                        </span>
+                                                        <span
+                                                            v-if="
+                                                                stat.qualifier
+                                                            "
+                                                            class="stat-qualifier"
+                                                        >
+                                                            {{ stat.qualifier }}
+                                                        </span>
+                                                    </td>
+                                                    <td>
+                                                        {{
+                                                            formatHeroSpecificValue(
+                                                                stat.key,
+                                                                stat.value,
+                                                            )
+                                                        }}
+                                                    </td>
+                                                </tr>
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                    <p v-else class="empty-copy">
+                                        No hero-specific statistics are
+                                        available for {{ hero.heroName }}.
+                                    </p>
+                                </div>
                             </article>
                         </div>
+                        <p
+                            v-else-if="heroSearch.trim() && isSyncing"
+                            class="empty-copy"
+                            role="status"
+                        >
+                            Loading hero statistics from the stored profile…
+                        </p>
                         <p v-else-if="heroSearch.trim()" class="empty-copy">
                             No heroes match “{{ heroSearch }}”.
                         </p>
@@ -440,6 +569,13 @@ function rankColor(tier: string | null): string {
                             v-else-if="availableAllHeroesStats"
                             :metrics="availableAllHeroesStats"
                         />
+                        <p
+                            v-else-if="isSyncing"
+                            class="empty-copy"
+                            role="status"
+                        >
+                            Loading hero statistics from the stored profile…
+                        </p>
                         <p v-else class="empty-copy">
                             No all-heroes statistics are available from
                             OverFast.
@@ -471,66 +607,6 @@ function rankColor(tier: string | null): string {
                     </div>
                     <p v-else class="empty-copy">
                         No role statistics are available from OverFast.
-                    </p>
-                </section>
-
-                <section class="statistics-section">
-                    <div class="section-heading">
-                        <p class="eyebrow">HERO-SPECIFIC</p>
-                        <h2>Additional Statistics</h2>
-                    </div>
-                    <div
-                        v-if="availableHeroSpecificStats.length"
-                        class="hero-statistics"
-                    >
-                        <HeroSearchInput
-                            id="hero-specific-search"
-                            v-model="heroSpecificSearch"
-                            label="Filter by hero"
-                            :heroes="heroSpecificHeroNames"
-                        />
-                        <div
-                            v-if="filteredHeroSpecificStats.length"
-                            class="table-wrap"
-                        >
-                            <table>
-                                <thead>
-                                    <tr>
-                                        <th>Hero</th>
-                                        <th>Statistic</th>
-                                        <th>Value</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    <tr
-                                        v-for="stat in filteredHeroSpecificStats"
-                                        :key="stat.rowKey"
-                                    >
-                                        <td>{{ stat.hero }}</td>
-                                        <td>
-                                            <span class="stat-name">
-                                                {{ stat.label }}
-                                            </span>
-                                            <span
-                                                v-if="stat.qualifier"
-                                                class="stat-qualifier"
-                                            >
-                                                {{ stat.qualifier }}
-                                            </span>
-                                        </td>
-                                        <td>{{ stat.value ?? '—' }}</td>
-                                    </tr>
-                                </tbody>
-                            </table>
-                        </div>
-                        <p v-else class="empty-copy">
-                            No hero-specific statistics match “{{
-                                heroSpecificSearch
-                            }}”.
-                        </p>
-                    </div>
-                    <p v-else class="empty-copy">
-                        No hero-specific statistics are available from OverFast.
                     </p>
                 </section>
             </template>
