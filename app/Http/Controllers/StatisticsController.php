@@ -112,6 +112,12 @@ class StatisticsController extends Controller
                 : null,
             'heroStats' => $profile?->heroStats->map(fn (HeroStats $stats): array => [
                 'hero' => $stats->hero->hero_name,
+                'heroId' => $stats->hero->hero_id,
+                'portrait' => $stats->hero->portrait,
+                'portraitUrl' => route('statistics.hero-portrait', [
+                    'playerId' => $playerId,
+                    'heroId' => $stats->hero->hero_id,
+                ]),
                 'metrics' => $this->metrics($stats, ['id', 'player_id', 'hero_id']),
             ])->values()->all() ?? [],
             'heroSpecificStats' => $profile?->heroSpecificStats->map(fn (HeroSpecificStat $stat): array => [

@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
  * @property string $hero_name
+ * @property string|null $portrait
  */
 class Hero extends Model
 {
@@ -16,13 +17,16 @@ class Hero extends Model
     use HasFactory;
 
     protected $primaryKey = 'hero_id';
+
     public $incrementing = false;
+
     protected $keyType = 'string';
 
     protected $fillable = [
         'hero_id', // PK
         'role_id', // FK
-        'hero_name', 
+        'hero_name',
+        'portrait',
     ];
 
     /** @return BelongsTo<Role, $this> */
