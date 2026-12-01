@@ -83,4 +83,10 @@ class Profile extends Model
     {
         return $this->hasMany(PlayerStatSnapshot::class, 'player_id', 'player_id');
     }
+
+    /** @return HasMany<PlayerSnapshot, $this> */
+    public function snapshots(): HasMany
+    {
+        return $this->hasMany(PlayerSnapshot::class, 'player_id', 'player_id');
+    }
 }
