@@ -13,6 +13,7 @@ use App\Models\RolesStats;
 use App\Models\User;
 use App\Services\OverfastService;
 use App\Services\PlayerStatsSnapshotService;
+use App\Services\WeeklyPlayerSnapshotService;
 use Carbon\Carbon;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
@@ -53,8 +54,11 @@ class ImportPlayerStats implements ShouldBeUnique, ShouldQueue
         return 'player-stats-sync:'.$userId;
     }
 
-    public function handle(OverfastService $overfast, PlayerStatsSnapshotService $snapshots): void
-    {
+    public function handle(
+        OverfastService $overfast,
+        PlayerStatsSnapshotService $snapshots,
+        WeeklyPlayerSnapshotService $weeklySnapshots,
+    ): void {
         $player = $overfast->playerByBattleTag($this->user->battletag);
         $playerId = $player['player_id'];
         $summary = $overfast->playerSummary($playerId);
@@ -68,7 +72,7 @@ class ImportPlayerStats implements ShouldBeUnique, ShouldQueue
         $heroRows = $this->heroRows($heroes, $roleIds);
         $heroIds = array_column($heroRows, 'hero_id');
 
-        DB::transaction(function () use ($playerId, $player, $summary, $statsSummary, $careerStats, $roleRows, $heroRows, $roleIds, $heroIds, $snapshots): void {
+        DB::transaction(function () use ($playerId, $player, $summary, $statsSummary, $careerStats, $roleRows, $heroRows, $roleIds, $heroIds, $snapshots, $weeklySnapshots): void {
             Role::upsert($roleRows, ['role_id'], ['role_name', 'role_icon', 'updated_at']);
             Hero::upsert($heroRows, ['hero_id'], ['role_id', 'hero_name', 'updated_at']);
 
@@ -129,7 +133,9 @@ class ImportPlayerStats implements ShouldBeUnique, ShouldQueue
             );
 
             $this->user->forceFill(['stats_synced_at' => now()])->save();
-            $snapshots->capture(Profile::query()->whereKey($playerId)->firstOrFail());
+            $profile = Profile::query()->whereKey($playerId)->firstOrFail();
+            $snapshots->capture($profile);
+            $weeklySnapshots->capture($profile);
         });
 
         Cache::forget(self::syncStatusCacheKey($this->user->getKey()));
