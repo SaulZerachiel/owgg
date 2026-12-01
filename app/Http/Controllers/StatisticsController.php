@@ -46,31 +46,35 @@ class StatisticsController extends Controller
             || $user->stats_synced_at === null
             || $user->stats_synced_at->lt(now()->subHour());
         $syncFailed = false;
+        $syncError = null;
         $syncStatusKey = ImportPlayerStats::syncStatusCacheKey($user->getKey());
         $backgroundSyncFailed = Cache::get($syncStatusKey) === 'failed';
 
         if ($backgroundSyncFailed) {
             Cache::forget($syncStatusKey);
+            $syncError = 'Your stats import failed. Please try again later.';
             Inertia::flash('toast', [
                 'type' => 'error',
-                'message' => 'Your stats import failed. Please try again later.',
+                'message' => $syncError,
             ]);
         } elseif ($needsSync) {
             try {
                 ImportPlayerStats::dispatch($user);
             } catch (OverfastProfileNotFoundException) {
                 $syncFailed = true;
+                $syncError = 'Your Overwatch profile is private or unavailable on OverFast.';
                 Inertia::flash('toast', [
                     'type' => 'error',
-                    'message' => 'Your Overwatch profile is private or unavailable on OverFast.',
+                    'message' => $syncError,
                 ]);
             } catch (ConnectionException|RequestException|UnexpectedValueException $exception) {
                 $syncFailed = true;
                 report($exception);
+                $syncError = 'Your Overwatch stats could not be imported right now. Please try again later.';
 
                 Inertia::flash('toast', [
                     'type' => 'error',
-                    'message' => 'Your Overwatch stats could not be imported right now. Please try again later.',
+                    'message' => $syncError,
                 ]);
             }
 
@@ -88,6 +92,7 @@ class StatisticsController extends Controller
         return Inertia::render('Statistics/Index', [
             'playerId' => $playerId,
             'syncing' => $syncing,
+            'syncError' => $syncError,
             'statsSyncedAt' => $user->stats_synced_at?->toIso8601String(),
             'syncUrl' => route('statistics.sync', ['playerId' => $playerId]),
             'profile' => $profile?->only([

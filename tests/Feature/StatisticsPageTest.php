@@ -78,6 +78,7 @@ test('a player can view every stored statistics group for their profile', functi
             ->where('allHeroesStats.total_eliminations', 1234)
             ->where('heroStats.0.hero', 'Winston')
             ->where('heroStats.0.metrics.eliminations', 321)
+            ->where('heroSpecificStats.0.hero', 'Winston')
             ->where('heroSpecificStats.0.key', 'charged_shots')
             ->where('heroSpecificStats.0.value', '7'),
         );
@@ -185,7 +186,10 @@ test('a failed background import is reported without immediately enqueueing anot
     $this->actingAs($user)
         ->get(route('statistics.show', ['playerId' => $user->battletag]))
         ->assertOk()
-        ->assertInertia(fn (Assert $page) => $page->where('syncing', false));
+        ->assertInertia(fn (Assert $page) => $page
+            ->where('syncing', false)
+            ->where('syncError', 'Your stats import failed. Please try again later.'),
+        );
 
     Queue::assertNothingPushed();
 });
